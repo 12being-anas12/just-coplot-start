@@ -4,6 +4,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
 
+  function escapeHtml(text) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
   // Function to fetch activities from API
   async function fetchActivities() {
     try {
@@ -12,6 +18,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Clear loading message
       activitiesList.innerHTML = "";
+
+      // Reset dropdown (keep the placeholder) so refreshes don't duplicate options
+      activitySelect.length = 1;
 
       // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
@@ -24,7 +33,17 @@ document.addEventListener("DOMContentLoaded", () => {
           <h4>${name}</h4>
           <p>${details.description}</p>
           <p><strong>Schedule:</strong> ${details.schedule}</p>
-          <p><strong>Availability:</strong> ${spotsLeft} spots left</p>
+          <p><strong>Availability:</strong> <span class="spots-left">${spotsLeft}</span> spots left</p>
+          <div class="participants-section">
+            <h5>Participants <span class="participants-count">${details.participants.length}</span></h5>
+            ${
+              details.participants.length
+                ? `<ul class="participants-list">${details.participants
+                    .map((p) => `<li><span class="avatar">${escapeHtml(p.charAt(0).toUpperCase())}</span><span class="participant-email">${escapeHtml(p)}</span><button type="button" class="delete-btn" data-activity="${escapeHtml(name)}" data-email="${escapeHtml(p)}" title="Unregister ${escapeHtml(p)}" aria-label="Unregister ${escapeHtml(p)}">&times;</button></li>`)
+                    .join("")}</ul>`
+                : '<p class="no-participants">No one has signed up yet. Be the first!</p>'
+            }
+          </div>
         `;
 
         activitiesList.appendChild(activityCard);
@@ -40,6 +59,54 @@ document.addEventListener("DOMContentLoaded", () => {
       console.error("Error fetching activities:", error);
     }
   }
+
+  // Handle participant unregistration (event delegation)
+  activitiesList.addEventListener("click", async (event) => {
+    const button = event.target.closest(".delete-btn");
+    if (!button) return;
+
+    const { activity, email } = button.dataset;
+    button.disabled = true;
+
+    try {
+      const response = await fetch(
+        `/activities/${encodeURIComponent(activity)}/signup?email=${encodeURIComponent(email)}`,
+        { method: "DELETE" }
+      );
+      const result = await response.json();
+
+      if (response.ok) {
+        const card = button.closest(".activity-card");
+        const list = button.closest(".participants-list");
+        button.closest("li").remove();
+
+        const remaining = list.children.length;
+        card.querySelector(".participants-count").textContent = remaining;
+        const spots = card.querySelector(".spots-left");
+        spots.textContent = Number(spots.textContent) + 1;
+        if (remaining === 0) {
+          list.outerHTML = '<p class="no-participants">No one has signed up yet. Be the first!</p>';
+        }
+
+        messageDiv.textContent = result.message;
+        messageDiv.className = "success";
+      } else {
+        button.disabled = false;
+        messageDiv.textContent = result.detail || "An error occurred";
+        messageDiv.className = "error";
+      }
+    } catch (error) {
+      button.disabled = false;
+      messageDiv.textContent = "Failed to unregister. Please try again.";
+      messageDiv.className = "error";
+      console.error("Error unregistering:", error);
+    }
+
+    messageDiv.classList.remove("hidden");
+    setTimeout(() => {
+      messageDiv.classList.add("hidden");
+    }, 5000);
+  });
 
   // Handle form submission
   signupForm.addEventListener("submit", async (event) => {
@@ -62,6 +129,7 @@ document.addEventListener("DOMContentLoaded", () => {
         messageDiv.textContent = result.message;
         messageDiv.className = "success";
         signupForm.reset();
+        await fetchActivities();
       } else {
         messageDiv.textContent = result.detail || "An error occurred";
         messageDiv.className = "error";
